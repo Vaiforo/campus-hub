@@ -4,9 +4,13 @@ import asyncio
 import json
 import math
 import os
+import socket
+import ssl
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from typing import Literal
 
+import httpx
 from gigachat import GigaChat
 from pydantic import BaseModel, Field
 
@@ -66,6 +70,38 @@ class Evaluator(InstructorBaseRagasLLM):
         return await asyncio.to_thread(self.generate, prompt, response_model)
 
 
+def describe_error(exc):
+    if not isinstance(exc, httpx.TransportError):
+        return f"{type(exc).__name__}: проверьте доступ к API и формат ответа."
+
+    try:
+        url = urlsplit(str(exc.request.url))
+        target = f"{url.hostname}:{url.port or 443}"
+    except RuntimeError:
+        target = "GigaChat"
+
+    # HTTPX оборачивает ошибки OpenSSL и сокетов в несколько уровней.
+    cause = exc
+    while cause.__cause__ is not None:
+        cause = cause.__cause__
+    if isinstance(cause, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(exc):
+        reason = "TLS: сертификат не прошёл проверку. Проверьте дату и GIGACHAT_CA_BUNDLE_FILE."
+    elif isinstance(cause, socket.gaierror) or "getaddrinfo" in str(exc):
+        reason = "DNS: не удалось определить IP-адрес."
+    elif isinstance(exc, httpx.ProxyError):
+        reason = "Прокси отклонил подключение. Проверьте HTTPS_PROXY."
+    elif isinstance(exc, httpx.TimeoutException):
+        reason = "Истекло время ожидания соединения или ответа."
+    elif isinstance(cause, ssl.SSLError):
+        reason = "Не удалось согласовать защищённое соединение TLS."
+    else:
+        code = getattr(cause, "errno", None)
+        reason = "Проверьте доступ к серверу и порту, VPN и настройки прокси."
+        if code is not None:
+            reason += f" Код ОС: {code}."
+    return f"{type(exc).__name__} · {target} · {reason}"
+
+
 def evaluate(case, top_k, llm):
     question, reference = case["question"], case["reference"]
     chunks = retrieve(question, top_k)
@@ -79,7 +115,7 @@ def evaluate(case, top_k, llm):
             row[name] = operation()
         except Exception as exc:
             # Ответы SDK могут содержать конфиденциальные данные.
-            errors[name] = f"{type(exc).__name__}: проверьте доступ к API и формат ответа."
+            errors[name] = describe_error(exc)
 
     def metric(cls, **kwargs):
         result = asyncio.run(cls(llm=llm).ascore(
@@ -118,7 +154,10 @@ def run(cases, top_k, progress=None):
         raise RuntimeError("Задайте GIGACHAT_CREDENTIALS перед запуском.")
     report = {"top_k": top_k, "settings": SETTINGS,
               "started": datetime.now(timezone.utc).isoformat(), "rows": []}
-    with GigaChat(timeout=60) as client:
+    # Сохраняем доверенные корни HTTPX и добавляем системные сертификаты.
+    context = httpx.create_ssl_context()
+    context.load_default_certs()
+    with GigaChat(timeout=60, ssl_context=context) as client:
         llm = Evaluator(client)
         for i, case in enumerate(cases, 1):
             row = evaluate(case, top_k, llm)
