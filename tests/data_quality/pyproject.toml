@@ -1,0 +1,13 @@
+[project]
+name = "campushub-sales-quality"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "great-expectations==0.18.22",
+    "numpy==1.26.4",
+    "pandas==2.1.4",
+    "sqlalchemy==1.4.54",
+    "marshmallow<4",
+    "altair<5",
+    "beautifulsoup4==4.15.0",
+]
