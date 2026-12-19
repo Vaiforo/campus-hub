@@ -12,7 +12,7 @@ from typing import Literal
 
 import httpx
 from gigachat import GigaChat, NotFoundError, ResponseError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 os.environ.setdefault("RAGAS_DO_NOT_TRACK", "true")
 from ragas.llms.base import InstructorBaseRagasLLM
@@ -33,6 +33,42 @@ JUDGE = """Сравни ответ с эталоном по смыслу, учи
 class Verdict(BaseModel):
     score: Literal[0, 1, 2]
     explanation: str = Field(min_length=1)
+
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def normalize_score(cls, value):
+        if isinstance(value, str) and value.strip() in {"0", "1", "2"}:
+            return int(value)
+        if type(value) is not int:
+            raise ValueError("Ожидается целое число")
+        return value
+
+    @field_validator("explanation", mode="before")
+    @classmethod
+    def strip_explanation(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+def judge(llm, row):
+    data = {key: row[key] for key in ("question", "reference", "answer")}
+    system = JUDGE + """
+Верни только один объект JSON без Markdown. Обязательные поля:
+"score" — целое число 0, 1 или 2, "explanation" — непустая строка."""
+    for _ in range(3):
+        raw = llm.chat(system, json.dumps(data, ensure_ascii=False))
+        try:
+            # Допускаем поясняющий текст вокруг одного JSON-объекта.
+            start, end = raw.find("{"), raw.rfind("}")
+            verdict = Verdict.model_validate_json(raw[start:end + 1])
+        except ValidationError as exc:
+            fields = ", ".join(str(err["loc"][0]) if err["loc"] else "JSON"
+                               for err in exc.errors(include_input=False))
+            system += f" Исправь формат: {fields}. Верни весь объект."
+            row["errors"]["judge"] = f"Некорректный ответ судьи. Проверьте поля: {fields}."
+            continue
+        row["errors"].pop("judge", None)
+        return verdict.model_dump()
 
 
 class Evaluator(InstructorBaseRagasLLM):
@@ -155,10 +191,7 @@ def evaluate(case, top_k, llm):
         errors["faithfulness"] = "Нет ответа или контекста для оценки."
 
     if row["answer"]:
-        data = {"question": question, "reference": reference, "answer": row["answer"]}
-        calculate("judge", lambda: llm.generate(
-            JUDGE + "\n" + json.dumps(data, ensure_ascii=False), Verdict
-        ).model_dump())
+        calculate("judge", lambda: judge(llm, row))
     else:
         errors["judge"] = "Генерация ответа завершилась ошибкой."
     return row
@@ -181,10 +214,31 @@ def run(cases, top_k, progress=None):
                 progress(i, len(cases))
 
     if cases == QUESTIONS:
-        RESULTS.mkdir(parents=True, exist_ok=True)
-        suffix = "-partial" if any(r["errors"] for r in report["rows"]) else ""
-        path = RESULTS / f"top-{top_k}{suffix}.json"
-        path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        save_report(report)
+    return report
+
+
+def save_report(report):
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    suffix = "-partial" if any(r["errors"] for r in report["rows"]) else ""
+    path = RESULTS / f"top-{report['top_k']}{suffix}.json"
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def retry_judges(report):
+    if report["settings"] != SETTINGS:
+        raise RuntimeError("Выберите исходную модель и настройки прогона.")
+    context = httpx.create_ssl_context()
+    context.load_default_certs()
+    with GigaChat(timeout=60, ssl_context=context) as client:
+        for row in report["rows"]:
+            if row["answer"] and row["judge"] is None:
+                try:
+                    row["judge"] = judge(Evaluator(client), row)
+                except Exception as exc:
+                    row["errors"]["judge"] = describe_error(exc)
+    if len(report["rows"]) == len(QUESTIONS):
+        save_report(report)
     return report
 
 

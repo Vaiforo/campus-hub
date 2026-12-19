@@ -104,9 +104,22 @@ if st.button("Запустить проверку", type="primary"):
             bar.empty()
 
 last = st.session_state.get("last")
-if last and last[0] == key:
-    show_report(last[1])
-elif mode == "Все 10":
-    path = RESULTS / f"top-{k}.json"
-    if path.exists():
-        show_report(json.loads(path.read_text(encoding="utf-8")))
+report = last[1] if last and last[0] == key else None
+if report is None and mode == "Все 10":
+    paths = [RESULTS / f"top-{k}{suffix}.json" for suffix in ("", "-partial")]
+    path = max((p for p in paths if p.exists()), key=lambda p: p.stat().st_mtime, default=None)
+    if path:
+        report = json.loads(path.read_text(encoding="utf-8"))
+
+if report:
+    if any(row["answer"] and row["judge"] is None for row in report["rows"]):
+        if st.button("Повторить только пропущенные оценки судьи"):
+            from campushub.assistant.evaluation import retry_judges
+
+            try:
+                retry_judges(report)
+                st.session_state.last = (key, report)
+                st.rerun()
+            except RuntimeError as exc:
+                st.error(str(exc))
+    show_report(report)
