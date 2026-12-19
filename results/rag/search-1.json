@@ -1,0 +1,32 @@
+{
+  "bdd-1": [
+    "Gherkin"
+  ],
+  "bdd-2": [
+    "Behave"
+  ],
+  "bdd-3": [
+    "Pre-commit"
+  ],
+  "orders-1": [
+    "Order"
+  ],
+  "orders-2": [
+    "Testcontainers"
+  ],
+  "orders-3": [
+    "Kafka"
+  ],
+  "posts-1": [
+    "BlogUser"
+  ],
+  "posts-2": [
+    "Checks"
+  ],
+  "posts-3": [
+    "Locust"
+  ],
+  "posts-4": [
+    "Thresholds"
+  ]
+}

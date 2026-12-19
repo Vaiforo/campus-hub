@@ -24,6 +24,14 @@ dev = [
     "testcontainers[postgres,kafka]==4.15.0",
 ]
 load = ["locust==2.48.0"]
+rag = [
+    "gigachat==0.2.4",
+    "httpx>=0.28,<1",
+    "ragas==0.4.4",
+    "rank-bm25==0.2.2",
+    "snowballstemmer==3.2.1",
+    "streamlit==1.68.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
