@@ -21,13 +21,13 @@ from ragas.metrics.collections import ContextRecall, Faithfulness
 from campushub.assistant import QUESTIONS, RESULTS, retrieve
 
 AGENT_SETTINGS = {
-    "model": os.getenv("GIGACHAT_AGENT_MODEL") or os.getenv("GIGACHAT_MODEL") or "GigaChat-2",
+    "model": os.getenv("GIGACHAT_AGENT_MODEL") or "GigaChat-3-Lightning",
     "temperature": 0.1,
     "max_tokens": 2048,
 }
 
 JUDGE_SETTINGS = {
-    "model": os.getenv("GIGACHAT_JUDGE_MODEL") or os.getenv("GIGACHAT_MODEL") or "GigaChat-2",
+    "model": os.getenv("GIGACHAT_JUDGE_MODEL") or "GigaChat-3-Pro",
     "temperature": 0.1,
     "max_tokens": 2048,
 }
