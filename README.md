@@ -259,3 +259,42 @@ uv run --locked --extra rag python -m campushub.assistant.evaluation
 Полные отчёты сохраняются в `results/rag/top-1.json` и `results/rag/top-3.json`.
 При ошибках оценки отчёт получает суффикс `-partial`, предыдущий полный
 результат сохраняется. [Сравнение выдачи BM25](results/rag/README.md).
+
+## Контроль качества продаж
+
+Проверка использует Great Expectations 0.18.22 с Onboarding Data Assistant.
+Для совместимости с этим API у каталога `tests/data_quality` своё окружение
+Python 3.11 и файл зависимостей uv. Команды выполняются из корня репозитория.
+
+```bash
+cd tests/data_quality
+uv sync --locked
+uv run --locked python generate_data.py
+uv run --locked python validate_sales.py
+```
+
+Генератор перезаписывает `historical_sales.csv` (1 000 строк) и таблицу
+`daily_sales` в `sales_warehouse.db` (1 500 строк). Проверку можно повторять
+на тех же данных. Откройте обе страницы Data Docs в браузере. В Linux:
+
+```bash
+xdg-open reports/reference_data.html
+xdg-open reports/daily_sales.html
+```
+
+- [Профиль reference_data](tests/data_quality/reports/reference_data.html)
+  показывает 24 правила, полученные из CSV через Pandas Datasource.
+  [Набор ожиданий](tests/data_quality/reports/reference_data.json) сохранён в JSON.
+- [Результаты daily_sales](tests/data_quality/reports/daily_sales.html)
+  показывают проверки SQL-таблицы через Checkpoint. Из профиля перенесены
+  проверки столбцов, заполненности и набора категорий. Точное число строк
+  и статистики сумм зависят от партии. Дополнительно контролируются
+  уникальность ID, положительность суммы, формат почты и дрейф категорий.
+
+На сгенерированных данных ожидается статус `FAILED`. Из десяти правил пять
+выявляют отклонения. В шести парах повторяются ID, 11 сумм отрицательны,
+11 адресов некорректны и 11 категорий пропущены. Суммы заполнены во всех строках.
+Среди известных категорий доля Electronics выросла с 26,9% до 69,85%.
+KL-дивергенция распределения относительно частот CSV составляет около 0,40
+при выбранном пороге 0,10. Пропуски проверяются отдельно. Порог настраивается
+в `KL_THRESHOLD` и требует калибровки при смене источника данных.
